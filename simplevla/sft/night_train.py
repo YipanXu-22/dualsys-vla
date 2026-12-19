@@ -121,8 +121,15 @@ def main():
                 with (out / 'metrics.jsonl').open('a') as stream:
                     stream.write(json.dumps(record)+'\n')
 
-    trainer = Trainer(model=model, args=training, train_dataset=rows,
-                      data_collator=Collator(processor, 8192), processing_class=processor,
+    cls, collate = Trainer, Collator(processor, 8192)
+    if run.get('six_examples_on_eight'):
+        from simplevla.sft.eight_way import Rows, Collate, trainer_class
+        if getattr(model.config.text_config,'attention_dropout',0) or any(
+            isinstance(m,torch.nn.Dropout) and m.p for m in model.modules()):
+            raise RuntimeError('target sharing requires deterministic forward')
+        cls,rows,collate=trainer_class(Trainer),Rows(rows),Collate(collate)
+    trainer = cls(model=model, args=training, train_dataset=rows,
+                      data_collator=collate, processing_class=processor,
                       callbacks=[Callback()])
     result = trainer.train(resume_from_checkpoint=str(a.resume) if a.resume else None)
     if torch.distributed.is_initialized():

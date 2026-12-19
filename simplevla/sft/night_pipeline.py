@@ -68,6 +68,44 @@ def prune(run):
                                          optimizer_policy='latest_only'))
 
 
+def check_final_pro(run):
+    """Validate both pinned manifests and the PRO bank before starting a run."""
+    pro = run['evaluation']['final_pro']
+    bank = Path(pro['initial_state_bank'])
+    for path, expected, name, count in (
+        (Path(run['validation']), run['validation_sha256'], 'libero', 160),
+        (Path(pro['manifest']), pro['sha256'], 'libero-pro', 800),
+    ):
+        data = path.read_bytes()
+        cells = read_cells(path, data)
+        if (hashlib.sha256(data).hexdigest() != expected or len(cells) != count
+                or any(cell.benchmark != name for cell in cells)):
+            raise ValueError(f'invalid frozen manifest: {path}')
+    if (hashlib.sha256((bank/'manifest.tsv').read_bytes()).hexdigest() != pro['sha256']
+            or hashlib.sha256((bank/'contract.json').read_bytes()).hexdigest() != pro['contract_sha256']):
+        raise ValueError('LIBERO-PRO initial state bank changed')
+
+
+def publish_final(run, rows):
+    """Expose only the last completed epoch, regardless of earlier scores."""
+    n = run['epochs']
+    if [r['requested_epoch'] for r in rows] != list(range(1, n + 1)):
+        raise ValueError('missing epoch result')
+    final = rows[-1]
+    if any(r.get('libero_valid') != 160 for r in rows) or final.get('pro800', {}).get('valid') != 800:
+        raise ValueError('incomplete SFT evaluation')
+    root = Path(run['checkpoint_dir']).resolve()
+    checkpoint = Path(final['checkpoint'])
+    if checkpoint != root/f"checkpoint-{final['step']}" or checkpoint.is_symlink():
+        raise ValueError('invalid final checkpoint')
+    verify_model(checkpoint)
+    link = root/f'epoch-{n:03d}'
+    if not (link.is_symlink() and link.resolve() == checkpoint):
+        link.symlink_to(checkpoint.name, target_is_directory=True)
+    write_json(Path(run['out'])/'rl_start.json', dict(epoch=n, step=final['step'],
+               checkpoint=str(checkpoint), model=str(link)))
+
+
 class Pipeline:
     def __init__(self, settings):
         self.settings = settings.resolve()
@@ -139,9 +177,13 @@ class Pipeline:
         self.status('training', epoch=epoch, epochs=self.run['epochs'])
         return self.execute(cmd, self.out/f'train-epoch-{epoch:03d}.log', env, training=True)
 
-    def evaluate(self, checkpoint, folder, manifest=None):
+    def evaluate(self, checkpoint, folder, manifest=None, *, bank=None):
         manifest = Path(manifest or self.run['validation'])
-        count = len(read_cells(manifest))
+        cells = read_cells(manifest)
+        count = len(cells)
+        dataset = 'libero-pro' if bank is not None else 'libero'
+        if any(cell.benchmark != dataset for cell in cells):
+            raise ValueError(f'wrong benchmark for {manifest}')
         existing = read_result(folder/'summary.json')
         if existing.get('valid') == existing.get('planned') == count:
             return existing
@@ -154,7 +196,7 @@ class Pipeline:
                '--sam-checkpoint',ev['sam_checkpoint'],'--sam-gpu',str(ev['sam_gpu']),
                '--openpi-root',ev['openpi_root'],'--pi-checkpoint',ev['pi_checkpoint'],
                '--pi-gpus',str(ev['pi_gpu']),'--gpu-memory-utilization','0.75',
-               '--max-num-seqs','16','--max-model-len','8192','--start-timeout','1200',
+               '--max-num-seqs',str(ev.get('parallel',16)),'--max-model-len','8192','--start-timeout','1200',
                '--flashinfer-py311-overlay','--vllm-port',str(ev['vllm_port']),
                '--sam-port',str(ev['sam_port']),'--openpi-port',str(ev['pi_port']),'--logs',str(logs)]
         with (self.out/'services.log').open('a') as stream:
@@ -176,14 +218,16 @@ class Pipeline:
                     break
                 except (OSError,ValueError,TimeoutError):
                     time.sleep(3)
-            cmd = [ev['python'],'-u','-m','simplevla.eval.evaluate','--dataset','libero',
+            cmd = [ev['python'],'-u','-m','simplevla.eval.evaluate','--dataset',dataset,
                    '--manifest',str(manifest),'--policy','harness','--model',model,
                    '--planner-url',ep.planner_url,'--sam-url',ep.sam_url,
-                   '--openpi-port',str(ev['pi_port']),'--parallel','16',
+                   '--openpi-port',str(ev['pi_port']),'--parallel',str(ev.get('parallel',16)),
                    '--render-gpus',','.join(map(str,ev['render_gpus'])),
                    '--harness-version','4','--behavior-profile','h1','--max-turns',str(ev.get('max_turns',20)),
                    '--max-steps','400','--long-max-steps','600','--episode-seconds','600',
                    '--out',str(folder)]
+            if bank is not None:
+                cmd.extend(['--initial-state-bank', str(bank)])
             if not self.execute(cmd, self.out/f'{folder.name}.log'):
                 return None
         finally:
@@ -200,6 +244,9 @@ class Pipeline:
             actual = hashlib.sha256(Path(self.run['data']).read_bytes()).hexdigest()
             if actual != self.run['data_sha256']:
                 raise ValueError('frozen dataset hash changed')
+            pro = (self.run.get('evaluation') or {}).get('final_pro')
+            if pro or self.run.get('publish_final_epoch'):
+                check_final_pro(self.run)
             results, previous = [], None
             for epoch in range(1,self.run['epochs']+1):
                 if self.stopped():
@@ -225,11 +272,26 @@ class Pipeline:
                         return
                     result.update(successes=report['successes'],success_rate=report['success_rate'],
                                   eval_wall_s=report.get('invocation',{}).get('wall_s'))
+                    if pro:
+                        result['libero_valid'] = report['valid']
+                    if pro and epoch == self.run['epochs']:
+                        if self.stopped():
+                            self.status('paused', next_epoch=epoch)
+                            return
+                        self.status('evaluating_pro800', epoch=epoch, checkpoint=state['checkpoint'])
+                        extra = self.evaluate(state['checkpoint'], self.out/f'libero-pro-epoch-{epoch:03d}',
+                                              pro['manifest'], bank=pro['initial_state_bank'])
+                        if extra is None:
+                            self.status('paused', next_epoch=epoch)
+                            return
+                        result['pro800'] = {k: extra[k] for k in ('planned','valid','successes','success_rate')}
                 results.append(result)
                 write_json(self.out/'epochs.json',results)
-                if self.run.get('evaluation'):
+                if self.run.get('evaluation') and not self.run.get('publish_final_epoch'):
                     write_json(self.out/'best_checkpoint.json',max(results,key=lambda x:x['success_rate']))
                 prune(self.run)
+            if self.run.get('publish_final_epoch'):
+                publish_final(self.run, results)
             self.status('main_completed',epochs=self.run['epochs'],checkpoint=previous['checkpoint'])
             jobs=[]
             for config in self.run.get('followups',[]):
