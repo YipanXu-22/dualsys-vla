@@ -94,13 +94,14 @@ class ContinuationTrainer(H1Trainer):
                      '--run-id',c.simplevla.run_id,'--step',str(step)]
                 if smoke: cmd+=['--smoke']
                 env=os.environ.copy()
-                env.update(CUDA_VISIBLE_DEVICES='0,1,2,3',MUJOCO_GL='egl',PYOPENGL_PLATFORM='egl',
+                eval_gpus = list(c.simplevla.get('gpus', [0,1,2,3]))
+                env.update(CUDA_VISIBLE_DEVICES=','.join(map(str,eval_gpus)),MUJOCO_GL='egl',PYOPENGL_PLATFORM='egl',
                     __EGL_VENDOR_LIBRARY_FILENAMES=os.environ.get('__EGL_VENDOR_LIBRARY_FILENAMES',str(Path(c.simplevla.egl_library_path)/'10_nvidia.json')),
                     LD_LIBRARY_PATH=c.simplevla.egl_library_path+(':'+env['LD_LIBRARY_PATH'] if env.get('LD_LIBRARY_PATH') else ''),
                     PYTHONPATH=str(PROJECT/'rpent')+':'+str(PROJECT)+(':'+env['PYTHONPATH'] if env.get('PYTHONPATH') else ''))
                 for key in ('RANK','LOCAL_RANK','WORLD_SIZE','MASTER_ADDR','MASTER_PORT','CUDA_DEVICE_ORDER'):
                     env.pop(key,None)
-                write_json(out/'launch.json',dict(command=cmd,checkpoint=str(folder),step=step,gpus=[0,1,2,3]))
+                write_json(out/'launch.json',dict(command=cmd,checkpoint=str(folder),step=step,gpus=eval_gpus))
                 with (out/'driver.log').open('a') as log:
                     process=subprocess.Popen(cmd,cwd=PROJECT,env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
                 try:

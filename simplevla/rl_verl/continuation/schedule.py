@@ -23,13 +23,13 @@ def groups(c, step, extras):
                  group_uid=group_identity(c, step, i, e['cell_key'])) for i,e in enumerate(extras)]
 
 
-HISTORICAL_SCHEDULE_SHA256 = '7dfd8c7fe7a737eb8e5ab352138bf633353c95e60aa1a6f8a8494061a5d9e64f'
+HISTORICAL_SCHEDULE_SHA256 = '1840d4598afd6e6875b11759e398f7b183330b338a346f6b2507545e3b475fe7'
 
 
 def check_historical_schedule(expected):
     actual = hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest()
     if actual != HISTORICAL_SCHEDULE_SHA256:
-        raise RuntimeError('The 30-step RL840 task order or group seeds differ from the A800 experiment')
+        raise RuntimeError('The 30-step RL721 task order or group seeds differ from the A800 experiment')
     return actual
 
 
