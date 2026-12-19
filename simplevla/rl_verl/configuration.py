@@ -67,7 +67,7 @@ def build(run_id,micro=None,total_steps=30,pi_gpu=0,sam_gpu=1,render_gpus=(2,3),
       'actor_rollout_ref.rollout.checkpoint_engine.backend':'naive',
       'actor_rollout_ref.rollout.engine_kwargs.vllm':{'disable_custom_all_reduce':True,'hf_overrides':{'head_dtype':'float32'},'attention_config':{'backend':'FLASH_ATTN','flash_attn_version':2},'limit_mm_per_prompt':{'image':6,'video':0}},
       'trainer.n_gpus_per_node':4,'trainer.nnodes':1,'trainer.balance_batch':False,
-      'trainer.total_epochs':max(2,(total_steps+25)//26),'trainer.total_training_steps':total_steps,
+      'trainer.total_epochs':max(2,(total_steps+21)//22),'trainer.total_training_steps':total_steps,
       'trainer.logger':['console','swanlab'],'trainer.project_name':'simplevla-rl-verl',
       'trainer.experiment_name':run_id,'trainer.val_before_train':False,'trainer.test_freq':-1,
       'trainer.save_freq':1,'trainer.max_actor_ckpt_to_keep':None,'trainer.resume_mode':'auto',
@@ -91,6 +91,12 @@ def build(run_id,micro=None,total_steps=30,pi_gpu=0,sam_gpu=1,render_gpus=(2,3),
             c.simplevla[name] = PATHS[name]
         c.trainer.default_local_dir = str(Path(PATHS['checkpoints'])/'rl-verl'/run_id)
         c.simplevla.storage_scope = [str(STORAGE/'runs'/run_id), c.trainer.default_local_dir]
+        if PATHS.get('dedicated_tools'):
+            # Keep Ray's four-GPU FSDP/TP pool intact. Tool subprocesses own physical 4-7.
+            c.simplevla.gpus = list(range(8))
+            c.simplevla.pi_gpu = 4
+            c.simplevla.sam_gpu = 5
+            c.simplevla.render_gpus = [6,7]
         c.simplevla.evaluation_manifests = PATHS['evaluation_manifests']
         # A800 keeps the latest native checkpoint only. No 3090 memory overrides.
         c.simplevla.group_identity_namespace = 'p13-h1-four-a800'
@@ -98,11 +104,14 @@ def build(run_id,micro=None,total_steps=30,pi_gpu=0,sam_gpu=1,render_gpus=(2,3),
         c.simplevla.min_free_gib = 10
         c.simplevla.checkpoint_estimated_bytes = 56 * 2**30
         c.simplevla.checkpoint_policy = 'async_raw_each_step_latest_only'
-        c.simplevla.inference_save_freq = 5
-        c.simplevla.evaluation_steps = sorted(set(range(5, total_steps+1, 5)) | {total_steps})
-        c.simplevla.evaluation_datasets = ['libero160']
+        c.simplevla.inference_save_freq = 10
+        c.simplevla.dataset = 'rl_libero_pro_721'
+        c.simplevla.training_bank = str(manifest.parent)
+        c.simplevla.evaluation_steps = sorted(set(range(10, total_steps+1, 10)) | {total_steps})
+        dual = PATHS.get('pro_every_eval', False)
+        c.simplevla.evaluation_datasets = ['libero160', 'pro800'] if dual else ['libero160']
         c.simplevla.final_evaluation_datasets = ['libero160','pro800']
-        c.simplevla.evaluation_expected = 160
+        c.simplevla.evaluation_expected = 960 if dual else 160
         c.simplevla.final_evaluation_expected = 960
         c.simplevla.evaluation_ports = [19500,19514,19521]
         c.data.simplevla_evaluation_manifests = PATHS['evaluation_manifests']
@@ -155,16 +164,22 @@ def validate(c):
        not c.actor_rollout_ref.model.use_remove_padding,not c.actor_rollout_ref.model.use_fused_kernels,
        not a.fsdp_config.use_torch_compile,
        s.pi_gpu in s.gpus,s.sam_gpu in s.gpus,all(x in s.gpus for x in s.render_gpus),
-       26*c.trainer.total_epochs>=c.trainer.total_training_steps]
+       22*c.trainer.total_epochs>=c.trainer.total_training_steps]
     if not all(checks):raise ValueError('Override violates the four-GPU correctness contract')
     if PATHS:
+        dual = PATHS.get('pro_every_eval', False)
+        if PATHS.get('dedicated_tools') and (
+                list(s.gpus) != list(range(8)) or (s.pi_gpu,s.sam_gpu) != (4,5)
+                or list(s.render_gpus) != [6,7] or c.ray_kwargs.ray_init.num_gpus != 4):
+            raise ValueError('Expected DP4/TP4 on GPUs 0-3 and separate tools on 4-7')
         total = c.trainer.total_training_steps
-        if (c.trainer.save_freq != 1 or s.inference_save_freq != 5 or
-                list(s.evaluation_steps) != sorted(set(range(5, total+1, 5)) | {total}) or
-                list(s.evaluation_datasets) != ['libero160'] or
+        if (c.trainer.save_freq != 1 or s.inference_save_freq != 10 or
+                list(s.evaluation_steps) != sorted(set(range(10, total+1, 10)) | {total}) or
+                list(s.evaluation_datasets) != (['libero160', 'pro800'] if dual else ['libero160']) or
+                s.evaluation_expected != (960 if dual else 160) or
                 list(s.final_evaluation_datasets) != ['libero160','pro800'] or
                 s.checkpoint_policy != 'async_raw_each_step_latest_only'):
-            raise ValueError('A800 requires latest recovery and the five-step/final evaluation schedule')
+            raise ValueError('A800 requires latest recovery and the ten-step/final evaluation schedule')
     if HOST:
         if list(s.gpus)!=[0,1,2,3] or s.pi_gpu!=0 or s.sam_gpu!=1 or list(s.render_gpus)!=[2,3]:
             raise ValueError('3090 deployment requires PI0/SAM1/EGL2,3 and DP4/TP4')

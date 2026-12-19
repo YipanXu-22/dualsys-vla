@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 VERL_SHA = '60c9749c82cedacf968ba28acdef2f4ba023e5e7'
-MANIFEST_SHA = '764daf49ce121b900347b79a33e454f0ba619be98804bd4f731dd4ee39f7cc67'
+MANIFEST_SHA = '781e6e06da69da087088426b42ff68079bde8f6e420f324ce63dd1492031b1eb'
 
 
 def digest(path):

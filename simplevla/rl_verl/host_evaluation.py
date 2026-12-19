@@ -1,4 +1,4 @@
-"""Plan the local evaluations, reading the PRO bank only at the final A800 step."""
+"""Plan the local evaluations, with optional periodic A800 PRO evaluation."""
 import json
 from pathlib import Path
 
@@ -18,7 +18,8 @@ def prepare(run_id, step, smoke=False):
         raise ValueError('Unexpected evaluation boundary')
     final = a800 and step == c['trainer']['total_training_steps']
     datasets = s['final_evaluation_datasets'] if final else s['evaluation_datasets']
-    if datasets != (['libero160', 'pro800'] if final else ['libero160']):
+    dual = a800 and PATHS.get('pro_every_eval', False)
+    if datasets != (['libero160', 'pro800'] if final or dual else ['libero160']):
         raise ValueError('Unexpected evaluation datasets')
     here = training / ('acceptance/eval-smoke' if smoke else f'evaluations/step-{step:06d}')
     here.mkdir(parents=True, exist_ok=True)
@@ -35,6 +36,12 @@ def prepare(run_id, step, smoke=False):
         datasets=[], smoke=smoke, manifest_sha256={})
     if a800:
         plan.update(plan_gpu='0', sam_gpu='1', pi_gpu='1', render_gpus='2,3', gpu_memory_utilization=.80)
+        if locations.get('dedicated_tools'):
+            if s['gpus'] != list(range(8)):
+                raise ValueError('Evaluation requires all eight physical devices')
+            plan.update(sam_gpu='1', pi_gpu='2', render_gpus='3,4,5,6,7', gpus=s['gpus'])
+        if dual and not smoke:
+            plan['parallel'] = 32
     cells = {}
     for name in datasets:
         pro = name == 'pro800'

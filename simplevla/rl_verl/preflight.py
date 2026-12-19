@@ -14,7 +14,7 @@ def source_fingerprint():
     paths=sorted(p for p in (PROJECT/'simplevla/rl_verl').rglob('*') if (p.suffix in ('.py','.sh','.json','.lock') or p.name=='environment.freeze.txt'))+sorted((PROJECT/'simplevla/harness_v4').glob('*.py'))
     from .deployment import HOST, PATHS
     if HOST or PATHS:
-        paths += [PROJECT/'simplevla/rl/services.py']
+        paths += [PROJECT/'simplevla/rl/services.py',PROJECT/'simplevla/harness/runtime.py']
         paths += sorted((PROJECT/'simplevla/eval').glob('*.py'))
     changed=subprocess.check_output(['git','-C',str(VERL),'diff','--binary'])
     h=hashlib.sha256(changed)

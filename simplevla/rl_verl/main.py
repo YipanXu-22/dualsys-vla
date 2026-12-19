@@ -48,7 +48,7 @@ def main():
             write_json(out/'swanlab_preflight.json', require_account(c.trainer.project_name))
         if PATHS:
             from .host_entry import require_idle
-            require_idle()
+            require_idle(gpus=tuple(c.simplevla.gpus))
         from .preflight import preflight
         preflight(c,out)
     if PATHS and args.total_steps == 30 and args.batch_size == 32 and args.rollout_n == 8:

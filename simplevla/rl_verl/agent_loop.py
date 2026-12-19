@@ -39,7 +39,7 @@ class H1Worker:
         directory=Path(job['out'])
         directory.parent.mkdir(parents=True,exist_ok=True)
         jobfile=directory.with_suffix('.job.json')
-        write_json(jobfile,{**job,'config':{'sam_url':cfg.sam_url,'pi_port':cfg.pi_port}})
+        write_json(jobfile,{**job,'config':{'sam_url':cfg.sam_url,'pi_port':cfg.pi_port,'training_bank':cfg.training_bank}})
         env={**os.environ,'CUDA_VISIBLE_DEVICES':','.join(str(x) for x in cfg.gpus),
              'SIMPLEVLA_RENDER_GPU':str(cfg.render_gpus[self.slot%len(cfg.render_gpus)]),
              'LD_LIBRARY_PATH':os.pathsep.join(filter(None,(cfg.egl_library_path,os.environ.get('LD_LIBRARY_PATH')))),

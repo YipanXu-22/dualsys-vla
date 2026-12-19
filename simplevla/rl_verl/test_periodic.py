@@ -145,13 +145,22 @@ def test_a800_final_eval_needs_both_datasets_on_resume(tmp_path):
     assert json.loads((tmp_path / 'inference_model.json').read_text())['step'] == 30
 
 
-def test_a800_periodic_and_final_plan(tmp_path):
+@pytest.mark.parametrize("pro_every,dedicated", [(False,False),(True,False),(True,True)])
+def test_a800_periodic_and_final_plan(tmp_path, pro_every, dedicated):
+    from .configuration import PATHS
+    if not PATHS:
+        pytest.skip('A800 path configuration only')
+    with patch.dict(PATHS, pro_every_eval=pro_every, dedicated_tools=dedicated):
+        _check_a800_periodic_and_final_plan(tmp_path, pro_every, dedicated)
+
+
+def _check_a800_periodic_and_final_plan(tmp_path, pro_every, dedicated):
     from omegaconf import OmegaConf
     from .configuration import PATHS, build
     from .host_evaluation import prepare
     if not PATHS:
         pytest.skip('A800 path configuration only')
-    for total, expected in [(30, [5,10,15,20,25,30]), (12, [5,10,12])]:
+    for total, expected in [(30, [10,20,30]), (12, [10,12])]:
         name = f'a800-plan-{total}'
         c = build(name, total_steps=total)
         assert list(c.simplevla.evaluation_steps) == expected
@@ -162,10 +171,24 @@ def test_a800_periodic_and_final_plan(tmp_path):
         run.mkdir(parents=True)
         (run/'resolved_config.json').write_text(json.dumps(OmegaConf.to_container(c,resolve=True)))
         with patch.dict('simplevla.rl_verl.host_evaluation.PATHS', storage=str(tmp_path)):
+            if pro_every:
+                bank = tmp_path / 'data/captain-pro800'
+                bank.mkdir(parents=True, exist_ok=True)
+                (bank / 'contract.json').write_text('{}')
+            assert c.simplevla.evaluation_expected == (960 if pro_every else 160)
             for step in expected[:-1]:
                 _, plan, cells = prepare(name, step)
-                assert list(cells) == ['libero160'] and len(cells['libero160']) == 160
-                assert 'initial_state_bank_sha256' not in plan
+                if not pro_every:
+                    assert list(cells) == ['libero160'] and len(cells['libero160']) == 160
+                    assert 'initial_state_bank_sha256' not in plan
+                else:
+                    assert {k:len(v) for k,v in cells.items()} == {'libero160':160, 'pro800':800}
+                    assert plan['initial_state_bank_sha256']
+                    assert plan['parallel']==32
+                    if dedicated:
+                        assert (plan['gpus'],plan['plan_gpu'],plan['sam_gpu'],plan['pi_gpu'],plan['render_gpus']) == (
+                            list(range(8)),'0','1','2','3,4,5,6,7')
+                assert plan['source_checkpoint'].endswith(f'/global_step_{step}')
             bank = tmp_path / 'data/captain-pro800'
             bank.mkdir(parents=True, exist_ok=True)
             (bank / 'contract.json').write_text('{}')

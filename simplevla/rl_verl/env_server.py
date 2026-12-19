@@ -16,6 +16,10 @@ def run(job_path):
     # Preserve a dedicated protocol descriptor before any simulator/native prints.
     rpc = os.fdopen(os.dup(sys.stdout.fileno()),'w',buffering=1)
     os.dup2(sys.stderr.fileno(),sys.stdout.fileno())
+    payload=json.loads(Path(job_path).read_text())
+    bank=Path(payload['config']['training_bank'])
+    if payload['cell']['benchmark']!='libero-pro':raise ValueError('Expected RL721 PRO scene')
+    sys.path.insert(0,str(bank/'packages'))
     # Import the existing LIBERO bootstrap before probing MuJoCo/EGL.
     import robots.libero.env_server  # establishes its required import-order guard
     from rpent.utils.egl import cuda_to_egl_map
@@ -35,7 +39,7 @@ def run(job_path):
     frames=out/'frames';frames.mkdir()
     args=SimpleNamespace(benchmark=c['benchmark'],suite=c['suite'],task=c['task_id'],
         init_id=c['init_id'],seed=c['seed'],init_sha256=c['init_sha256'],assets_dir=None,
-        initial_state_bank=None,max_steps=600 if c['suite'] in {'libero_10','libero_90'} else 400,
+        initial_state_bank=bank,max_steps=600 if c['suite'].startswith(('libero_10_','libero_90_')) else 400,
         max_turns=20,episode_seconds=600,planner_timeout=120,sam_url=cfg['sam_url'],
         vla_backend='openpi',openpi_host='127.0.0.1',openpi_port=cfg['pi_port'],
         rpent_vla_url='',harness_version=4,behavior_profile='h1',external_limits=False,out=out)

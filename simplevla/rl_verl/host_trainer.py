@@ -67,7 +67,7 @@ class HostTrainer(H1Trainer):
 
     def _finish_boundary(self, folder):
         step = self.global_steps
-        if not export_due(step, self.total_training_steps): return
+        if not export_due(step, self.total_training_steps, getattr(self.config.simplevla,'inference_save_freq',5)): return
         if self.latest_only:
             # A crash between the durable native pointer and the HF pointer
             # must not strand a complete boundary checkpoint.
