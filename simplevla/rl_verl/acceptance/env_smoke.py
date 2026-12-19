@@ -27,7 +27,7 @@ class ProbeTrainer(H1Trainer):
         self.checkpoint_manager.update_weights(0)
         self.actor_rollout_wg.set_actor_device('cpu')
         cells=LiberoDataset(c.data.train_files).cells
-        selected=[next(x for x in cells if x.suite==suite) for suite in ('libero_spatial','libero_object','libero_goal','libero_10')]
+        selected=[next(x for x in cells if x.suite.startswith(suite+'_')) for suite in ('libero_spatial','libero_object','libero_goal','libero_10')]
         services=ToolServices(c.simplevla,out/'services')
         workers=[H1Worker(c,self.llm_server_manager.get_client(),i) for i in range(4)]
         started=time.monotonic()

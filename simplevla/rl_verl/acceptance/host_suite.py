@@ -66,9 +66,10 @@ def main():
     p.add_argument('--total-steps', type=int, default=30)
     p.add_argument('--micro-batch-size', type=int, choices=(1,) if HOST else (4,), default=1 if HOST else 4)
     a=p.parse_args()
-    require_idle()
-    run(build(a.run_id, micro=a.micro_batch_size, total_steps=a.total_steps,
-              batch_size=a.batch_size, rollout_n=a.rollout_n))
+    config=build(a.run_id, micro=a.micro_batch_size, total_steps=a.total_steps,
+                 batch_size=a.batch_size, rollout_n=a.rollout_n)
+    require_idle(gpus=tuple(config.simplevla.gpus))
+    run(config)
 
 
 if __name__ == '__main__':

@@ -146,9 +146,9 @@ class Contracts(unittest.TestCase):
 
     def test_sampler_resume_inside_and_across_epoch(self):
         def loader():
-            ds=list(range(840));g=torch.Generator().manual_seed(42)
+            ds=list(range(721));g=torch.Generator().manual_seed(42)
             return StatefulDataLoader(ds,sampler=RandomSampler(ds,generator=g),batch_size=32,drop_last=True,num_workers=0)
-        for after in [1,25,26]:
+        for after in [1,21,22]:
             a=loader();it=iter(a)
             for _ in range(after):next(it)
             state=a.state_dict()
