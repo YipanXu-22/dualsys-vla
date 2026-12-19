@@ -192,7 +192,11 @@ class Runtime:
         bddl = Path(core.get_libero_path("bddl_files")) / task.problem_folder / task.bddl_file
         if frozen:
             from simplevla.eval.captain_pro import scene_file
-            bddl = scene_file(bddl, args.suite, args.task, resources)
+            if 'bddl_sha256' in frozen and Path(args.initial_state_bank).name=='rl_libero_pro_721':
+                if hashlib.sha256(bddl.read_bytes()).hexdigest()!=frozen['bddl_sha256']:
+                    raise ValueError('RL721 pre-repaired scene changed')
+            else:
+                bddl = scene_file(bddl, args.suite, args.task, resources)
             utils = import_module(f"{package}.envs.bddl_utils")
             # Some PRO forks silently fall back to an unrelated task on syntax
             # errors. Require the selected scene to parse before construction.

@@ -48,6 +48,11 @@ def main():
     args = parser.parse_args()
     if not args.checkpoint:
         parser.error("--checkpoint or SAM3_CHECKPOINT_PATH is required")
+    # Allow a full burst from 32 environments while the first image is processed.
+    # This process serves only SAM. The inference lock and RPC semantics stay intact.
+    from rpent.utils.rpc.http_rpc import HttpRpcServer
+    HttpRpcServer.request_queue_size = max(128, HttpRpcServer.request_queue_size)
+    print('SAM RPC listen backlog', HttpRpcServer.request_queue_size, flush=True)
     MultiSamFacade(args.checkpoint).serve(
         transport="http", host="127.0.0.1", port=args.port
     )
